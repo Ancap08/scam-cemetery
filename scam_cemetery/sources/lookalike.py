@@ -7,6 +7,8 @@ homoglyph, a bait word (paypal-secure), or the brand domain embedded in a
 longer host (paypal.com.evil.example).
 """
 
+import re
+
 import httpx
 
 from scam_cemetery.models import SourceResult
@@ -37,7 +39,26 @@ WATCHED_BRANDS: tuple[tuple[str, str], ...] = (
     ("FedEx", "fedex.com"),
     ("USPS", "usps.com"),
     ("DHL", "dhl.com"),
+    ("Netflix", "netflix.com"),
+    ("Venmo", "venmo.com"),
+    ("Zelle", "zellepay.com"),
+    ("Coinbase", "coinbase.com"),
+    ("Facebook", "facebook.com"),
+    ("Instagram", "instagram.com"),
+    ("Walmart", "walmart.com"),
+    ("Verizon", "verizon.com"),
+    ("AT&T", "att.com"),
+    ("IRS", "irs.gov"),
+    ("Social Security", "ssa.gov"),
 )
+
+# Names scammers put in a hyphenated domain that are not the brand's own domain
+# label. Used only for the "added words" check (zelle-pay-support.com).
+_ALIASES: dict[str, tuple[str, str]] = {
+    "zelle": ("Zelle", "zellepay.com"),
+    "cashapp": ("Cash App", "cash.app"),
+    "ezpass": ("E-ZPass", "e-zpassny.com"),
+}
 
 # Extra tokens that turn brand-secure.example into a phish, not apple-pie.example.
 _BAIT = frozenset(
@@ -54,6 +75,10 @@ _BAIT = frozenset(
         "delivery",
         "email",
         "express",
+        "fee",
+        "fees",
+        "gift",
+        "claim",
         "help",
         "info",
         "invoice",
@@ -69,6 +94,12 @@ _BAIT = frozenset(
         "parcel",
         "payment",
         "payments",
+        "pay",
+        "redelivery",
+        "reschedule",
+        "rewards",
+        "toll",
+        "tolls",
         "refund",
         "secure",
         "security",
@@ -139,6 +170,9 @@ _FOLD = str.maketrans(
     }
 )
 
+# Letter pairs that read as one letter at a glance. Folded after _FOLD.
+_PAIRS = (("rn", "m"), ("vv", "w"))
+
 _EDIT_MIN_LENGTH = 6
 _OTHER_TLD_MIN_LENGTH = 5
 
@@ -164,28 +198,37 @@ class BrandLookalikeSource:
 
 
 def assess_domain(domain: str) -> SourceResult:
-    host = domain.lower().strip(".")
+    shown = domain.lower().strip(".")
+    host = _unicode_host(shown)
     real = _real_brand(host)
     if real is not None:
         name, brand_domain = real
-        summary = f"Brand lookalike: {host} is {name}, not a lookalike."
-        return _clean(host, summary, name, brand_domain)
+        summary = f"Brand lookalike: {shown} is {name}, not a lookalike."
+        return _clean(shown, summary, name, brand_domain)
+    country = _country_brand(host)
+    if country is not None:
+        name, brand_domain = country
+        summary = f"Brand lookalike: {shown} is {name}'s name on a country domain."
+        return _clean(shown, summary, name, brand_domain)
     hit = _lookalike(host)
     if hit is None:
         return SourceResult(
             source=BrandLookalikeSource.name,
             display_name=BrandLookalikeSource.display_name,
             status="clean",
-            summary=f"Brand lookalike: {host} does not resemble a watched brand",
-            detail={"domain": host},
+            summary=f"Brand lookalike: {shown} does not resemble a watched brand",
+            detail={"domain": shown},
         )
     name, brand_domain, how = hit
+    # The brand name on another generic TLD (paypal.org) may well be the brand.
+    # That is worth a CAUTION, not a NO-GO.
+    status = "suspicious" if how == "different top-level domain" else "malicious"
     return SourceResult(
         source=BrandLookalikeSource.name,
         display_name=BrandLookalikeSource.display_name,
-        status="malicious",
-        summary=f"Brand lookalike: {host} resembles {name} ({brand_domain}) by {how}",
-        detail={"domain": host, "brand": name, "brand_domain": brand_domain, "how": how},
+        status=status,
+        summary=f"Brand lookalike: {shown} resembles {name} ({brand_domain}) by {how}",
+        detail={"domain": shown, "brand": name, "brand_domain": brand_domain, "how": how},
     )
 
 
@@ -201,7 +244,7 @@ def _clean(host: str, summary: str, name: str, brand_domain: str) -> SourceResul
 
 def _lookalike(host: str) -> tuple[str, str, str] | None:
     labels = tuple(label for label in host.split(".") if label)
-    folded_labels = tuple(label.translate(_FOLD) for label in labels)
+    folded_labels = tuple(_fold(label) for label in labels)
     folded_host = ".".join(folded_labels)
     if folded_host != host:
         folded_real = _real_brand(folded_host)
@@ -209,15 +252,17 @@ def _lookalike(host: str) -> tuple[str, str, str] | None:
             name, brand_domain = folded_real
             return name, brand_domain, "homoglyph"
     embedded = _embedded(labels) or (_embedded(folded_labels) if folded_labels != labels else None)
+    if embedded is None:
+        embedded = _glued(host) or _glued(folded_host)
     if embedded is not None:
         name, brand_domain = embedded
         return name, brand_domain, "embedded domain"
     sld, suffix = _registrable(labels)
-    hyphen = _hyphen_bait(sld)
+    hyphen = _hyphen_bait(sld) or _hyphen_bait(_fold(sld))
     if hyphen is not None:
         name, brand_domain = hyphen
         return name, brand_domain, "added words"
-    folded_sld = sld.translate(_FOLD)
+    folded_sld = _fold(sld)
     if folded_sld != sld:
         for name, brand_domain, brand_sld in _brands():
             if folded_sld == brand_sld:
@@ -225,7 +270,7 @@ def _lookalike(host: str) -> tuple[str, str, str] | None:
     if len(sld) >= _OTHER_TLD_MIN_LENGTH:
         for name, brand_domain, brand_sld in _brands():
             brand_suffix = brand_domain.split(".", 1)[1]
-            if sld == brand_sld and suffix != brand_suffix:
+            if sld == brand_sld and suffix != brand_suffix and not _is_country(suffix):
                 return name, brand_domain, "different top-level domain"
     if "-" not in sld and len(sld) >= _EDIT_MIN_LENGTH:
         for name, brand_domain, brand_sld in _brands():
@@ -235,6 +280,54 @@ def _lookalike(host: str) -> tuple[str, str, str] | None:
                 continue
             if _edit_distance(sld, brand_sld) <= 1:
                 return name, brand_domain, "one-character typo"
+    return None
+
+
+def _fold(label: str) -> str:
+    folded = label.translate(_FOLD)
+    for pair, letter in _PAIRS:
+        folded = folded.replace(pair, letter)
+    return folded
+
+
+def _unicode_host(host: str) -> str:
+    """Decode punycode labels so ``xn--pypal-4ve`` is compared as ``pаypal``."""
+    labels: list[str] = []
+    for label in host.split("."):
+        if label.startswith("xn--"):
+            try:
+                label = label.encode("ascii").decode("idna")
+            except UnicodeError:
+                pass
+        labels.append(label)
+    return ".".join(labels)
+
+
+def _is_country(suffix: str) -> bool:
+    """A two-letter country TLD, or a country second level such as co.uk."""
+    return (len(suffix) == 2 and suffix.isalpha()) or suffix in _MULTI_SUFFIXES
+
+
+def _country_brand(host: str) -> tuple[str, str] | None:
+    """``paypal.co.uk`` or ``amazon.de``: the brand's name on a country domain.
+
+    Big brands register their country domains, so these are treated as the brand.
+    """
+    labels = tuple(label for label in host.split(".") if label)
+    sld, suffix = _registrable(labels)
+    if not _is_country(suffix) or len(sld) < _OTHER_TLD_MIN_LENGTH:
+        return None
+    for name, brand_domain, brand_sld in _brands():
+        if sld == brand_sld:
+            return name, brand_domain
+    return None
+
+
+def _glued(host: str) -> tuple[str, str] | None:
+    """``usps.com-trackhelp.vip``: the brand domain glued to the next word by a hyphen."""
+    for name, domain in WATCHED_BRANDS:
+        if re.search(rf"(?:^|\.){re.escape(domain)}-", host):
+            return name, domain
     return None
 
 
@@ -276,6 +369,7 @@ def _hyphen_bait(sld: str) -> tuple[str, str] | None:
     if len(tokens) < 2:
         return None
     by_sld = {brand_sld: (name, domain) for name, domain, brand_sld in _brands()}
+    by_sld.update(_ALIASES)
     for token in tokens:
         if token not in by_sld:
             continue

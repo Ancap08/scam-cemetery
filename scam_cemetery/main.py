@@ -15,6 +15,7 @@ from scam_cemetery.sources.disposable import DisposableDomainSource
 from scam_cemetery.sources.domain_age import DomainAgeSource
 from scam_cemetery.sources.domain_target import DomainThreatAdapter
 from scam_cemetery.sources.email_syntax import EmailSyntaxSource
+from scam_cemetery.sources.link_domain import LinkDomainAgeSource, LinkLookalikeSource
 from scam_cemetery.sources.lookalike import BrandLookalikeSource
 from scam_cemetery.sources.mail_dns import MailDnsSource
 from scam_cemetery.sources.numverify import NumverifySource
@@ -35,6 +36,9 @@ def build_pipeline(settings: Settings, judge_client: httpx.AsyncClient) -> Check
     ``judge_client`` is separate from the source client so the model call can
     have its own timeout and the xAI key is not on the source client.
 
+    Links also get the brand lookalike and domain-age checks on their host,
+    because a phish is usually too new for any blocklist.
+
     One VirusTotal source is shared, so a link and an email spend the same
     4-per-minute budget. Email threat-intel calls look up ``https://<domain>/``.
     """
@@ -50,7 +54,14 @@ def build_pipeline(settings: Settings, judge_client: httpx.AsyncClient) -> Check
     judges = [grok, RulesJudge()]
     timeout = settings.source_timeout_seconds
     url_pipeline = Pipeline(
-        sources=[safe_browsing, virustotal, urlhaus],
+        # Blocklists first, then the checks that work on day one of a new phish.
+        sources=[
+            safe_browsing,
+            virustotal,
+            urlhaus,
+            LinkLookalikeSource(),
+            LinkDomainAgeSource(),
+        ],
         judges=judges,
         timeout=timeout,
     )

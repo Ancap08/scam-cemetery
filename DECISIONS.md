@@ -30,6 +30,16 @@ v0.1 choices, each with the reason it was made. Limits that follow from those ch
 - **Official `python:3.12-slim` image, compose on Ubuntu 24.04.** The VPS does not need its own Python; the image has 3.12.
 - **Ruff and pytest in GitHub Actions on every push and pull request.** The tests never call the network. DNS and RDAP are fixtures.
 
+## v1.1 (0.3.0)
+
+- **Links get the lookalike and domain-age checks.** In 0.2 they ran only on email. A new phishing link is usually on no blocklist yet, so a link like `paypa1-login.com` was GO. Now it is NO-GO from the lookalike check, and a domain registered in the last 30 days is CAUTION.
+- **On links, those two checks can only add suspicion.** "Not a lookalike" and "an old domain" come back `unknown`, not `clean`. With every blocklist down, an ordinary link is still CAUTION, as it was in 0.2. Old domains get hacked and host phishing too.
+- **Lookalike gaps closed.** Digit swaps are folded before the bait-word check (`paypa1-login`). A brand domain glued to the next word by a hyphen is embedded (`usps.com-trackhelp.vip`). Punycode labels are decoded before folding (`xn--pypal-4ve`). `rn` and `vv` fold to `m` and `w` (`arnazon`). More brands (Netflix, Venmo, Zelle, Coinbase, Facebook, Instagram, Walmart, Verizon, AT&T, IRS, Social Security) and bait words (`toll`, `fee`, `pay`, `redelivery`, ...).
+- **The brand name on a country domain is the brand; on another generic TLD it is CAUTION.** Big brands register their country domains (`paypal.co.uk`, `amazon.de`, `paypal.me`), and 0.2 called those NO-GO. `paypal.org` may also be the brand's, so it is CAUTION instead of NO-GO.
+- **Replies are defanged and link previews are off.** 0.2 echoed the checked link back as a tappable link with a preview card, including on a NO-GO.
+- **GO reads "no known threats" and says what to do.** A GO only means no list has flagged it. The reply says so, and Grok is told never to call the subject safe.
+- **RDAP 400 walks to the parent like 404.** The .org registry answers `www.wikipedia.org` with 400, which stopped the walk.
+
 ## Known limits
 
 - No live call to Telegram, xAI, the vendors, DNS, or RDAP is part of CI. The request shapes are tested against mocks.
@@ -42,7 +52,9 @@ v0.1 choices, each with the reason it was made. Limits that follow from those ch
 - A phone line type is offline prefix data. It will be wrong sometimes, and it is not the carrier. Numverify is the only live phone source, and only when the key is set.
 - `DEFAULT_PHONE_REGION` misreads a foreign number written without a country code. `+44 ...` is fine. `020 ...` is only read as London when the region is GB.
 - The disposable list is a snapshot and will go stale. It can also false-positive. Subdomains of a listed domain are treated as listed.
-- The lookalike list is small. `paypal.co.uk` is called a lookalike of `paypal.com` even if the company owns it. `apple` and `ups` are not fuzzy-matched. `apply.com` is not flagged.
+- The lookalike list is small and US-centred. `apple` and `ups` are not fuzzy-matched. `apply.com` is not flagged. A scammer who registers the brand name on a country domain (`chase.co`) is treated as the brand.
+- Shortened links (`bit.ly/...`) are checked as the shortener, not the destination. The lookalike and age checks see the shortener's domain.
+- A phish hosted on an old or shared domain (a hacked site, `*.github.io`, `*.pages.dev`) passes the age and lookalike checks. Only the blocklists can catch it.
 - Email threat intel checks `https://the-domain/`, not the mailbox. A phish that lives on a path can be missed.
 - RDAP dates are the top-level registration event only. Some registries put the date somewhere else; those come back unknown. A mail subdomain that RDAP does not know is followed by its parent, stopping before a public suffix such as `co.uk`, so `mail.new-domain.com` is aged as `new-domain.com`. The suffix list is small.
 - No HIBP, and no live carrier claim from libphonenumber.

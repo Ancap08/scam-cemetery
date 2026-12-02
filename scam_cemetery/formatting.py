@@ -1,9 +1,29 @@
-"""Turn a finished check into the Telegram follow-up."""
+"""Turn a finished check into the Telegram follow-up.
+
+Everything that looks like a link or a domain is defanged (``hxxps://evil[.]com``)
+so a NO-GO reply never hands the reader a link they can tap.
+"""
+
+import re
 
 from scam_cemetery.models import CheckResult
 
 # Telegram rejects a text message longer than this.
 TELEGRAM_TEXT_LIMIT = 4096
+
+_HEADLINES = {
+    "GO": "GO: no known threats",
+}
+
+GO_ADVICE = (
+    "No list has flagged it, but brand-new scams can be missing. If it asks you to log in "
+    "or pay, go to the site yourself instead of using the link."
+)
+
+_SCHEME = re.compile(r"(?i)\bhttp(s?)://")
+# A dotted name whose last label is at least two letters: paypal.com, evil.example,
+# pаypal.com. "U.S.", "e.g." and "$1.99" do not match.
+_HOST = re.compile(r"(?<![\w.-])(?:[\w-]+\.)+[^\W\d_]{2,63}(?![\w-])")
 
 _JUDGE_LABELS = {
     "grok": "Grok",
@@ -17,7 +37,18 @@ def format_report(result: CheckResult) -> str:
     source_lines = [item.summary.replace("\n", " ") for item in result.sources]
     reason = result.judgment.reason.replace("\n", " ")
     body = "\n".join(source_lines)
-    return f"{result.judgment.verdict}\n{result.url}\n\n{body}\n\n{label}: {reason}"
+    verdict = result.judgment.verdict
+    headline = _HEADLINES.get(verdict, verdict)
+    text = f"{headline}\n{result.url}\n\n{body}\n\n{label}: {reason}"
+    if verdict == "GO":
+        text += f"\n\n{GO_ADVICE}"
+    return defang(text)
+
+
+def defang(text: str) -> str:
+    """Make links and domains in ``text`` impossible to tap in Telegram."""
+    text = _SCHEME.sub(lambda match: f"hxxp{match.group(1)}://", text)
+    return _HOST.sub(lambda match: match.group(0).replace(".", "[.]"), text)
 
 
 def split_for_telegram(text: str, limit: int = TELEGRAM_TEXT_LIMIT) -> list[str]:

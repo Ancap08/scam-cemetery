@@ -113,7 +113,7 @@ async def test_allowed_user_gets_checking_before_the_verdict(tmp_path):
     assert sent[0] == CHECKING_MESSAGE
     assert pipeline.saw_checking_first is True
     assert sent[1].startswith("GO")
-    assert "https://example.com/docs" in sent[1]
+    assert "hxxps://example[.]com/docs" in sent[1]
     assert store.archive_latest(42) is not None
     store.close()
 
@@ -160,9 +160,9 @@ async def test_no_link_asks_for_one_and_multiple_links_are_counted(tmp_path):
         send=send,
     )
     assert sent[0] == "checking 3 links..."
-    assert "https://ex0.example/" in sent[1]
-    assert "https://ex2.example/" in sent[1]
-    assert "https://ex3.example/" not in sent[1]
+    assert "hxxps://ex0[.]example/" in sent[1]
+    assert "hxxps://ex2[.]example/" in sent[1]
+    assert "ex3[.]example" not in sent[1]
     assert "I only checked the first 3 links." in sent[1]
     store.close()
 
@@ -184,7 +184,7 @@ async def test_a_malformed_link_does_not_block_the_valid_one(tmp_path):
         send=send,
     )
     assert sent[0] == CHECKING_MESSAGE
-    assert "https://ok.example/x" in sent[1]
+    assert "hxxps://ok[.]example/x" in sent[1]
     assert "example.com:abc" not in sent[1]
     store.close()
 
@@ -210,8 +210,8 @@ async def test_a_long_reply_is_split_under_the_telegram_limit(tmp_path):
     assert len(followups) >= 2
     assert all(len(part) <= 4096 for part in followups)
     joined = "\n".join(followups)
-    assert "https://ex0.example/" in joined
-    assert "https://ex2.example/" in joined
+    assert "hxxps://ex0[.]example/" in joined
+    assert "hxxps://ex2[.]example/" in joined
     store.close()
 
 
