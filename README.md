@@ -4,7 +4,7 @@ Paste a link, an email address, or a phone number in a private Telegram chat. Th
 
 A personal checker for its owner. It is not a public scanning service. Email addresses and phone numbers are stored redacted, not in full.
 
-![Screenshot placeholder. A fake chat: the user sends a link, the bot says checking, then NO-GO with one line from each source.](docs/screenshot-placeholder.svg)
+![A real check in Telegram: a PayPal lookalike link that no blocklist knew yet. Safe Browsing, VirusTotal, and URLhaus all came back clean; the brand lookalike check made it NO-GO, and the link in the reply is defanged.](docs/telegram-no-go-v1.1.png)
 
 A real reply looks like this:
 
@@ -173,3 +173,7 @@ To add a model later, implement `Judge` in `scam_cemetery/judges/base.py` and in
 - A small "mini SOC" direction: keeping the archive, noticing repeats, and summarizing what the owner has been sent.
 
 Choices and the reasons for them are in [DECISIONS.md](DECISIONS.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE). The vendored disposable-domain list keeps its own MIT notice in `scam_cemetery/data/`.

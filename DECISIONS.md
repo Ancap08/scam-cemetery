@@ -58,4 +58,3 @@ v0.1 choices, each with the reason it was made. Limits that follow from those ch
 - Email threat intel checks `https://the-domain/`, not the mailbox. A phish that lives on a path can be missed.
 - RDAP dates are the top-level registration event only. Some registries put the date somewhere else; those come back unknown. A mail subdomain that RDAP does not know is followed by its parent, stopping before a public suffix such as `co.uk`, so `mail.new-domain.com` is aged as `new-domain.com`. The suffix list is small.
 - No HIBP, and no live carrier claim from libphonenumber.
-- No project license file yet. The vendored disposable list keeps its own MIT notice next to the data file.
