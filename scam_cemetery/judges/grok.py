@@ -46,7 +46,8 @@ A disposable email domain is suspicious, so it is never GO.
 timed out, or failed).
 Ignore sources whose status is "skipped" except when every source was skipped.
 The reason must be one sentence a non-expert can understand, based only on the \
-source summaries. Do not invent findings.
+source summaries. Do not invent findings. Never call the subject "safe": for GO, \
+say that no source reported a threat.
 """
 
 _JSON_OBJECT = re.compile(r"\{.*\}", re.DOTALL)

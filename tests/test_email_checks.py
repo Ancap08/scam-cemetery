@@ -67,8 +67,9 @@ def test_lookalike_cases():
     assert embedded.status == "malicious"
     assert "embedded" in embedded.summary
 
+    # The brand name on another generic TLD is CAUTION: it may be the brand's own.
     other_tld = assess_domain("paypal.org")
-    assert other_tld.status == "malicious"
+    assert other_tld.status == "suspicious"
 
     # apple-pie is a word, not a bait token, and apple is too short to fuzzy-match.
     assert assess_domain("apple-pie.com").status == "clean"

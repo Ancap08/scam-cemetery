@@ -205,7 +205,7 @@ async def test_a_real_check_does_not_store_or_log_the_raw_value(tmp_path, caplog
 
     assert sent[0] == "checking 2 items..."
     reply = sent[1]
-    assert "z***@long-lived-example.com" in reply
+    assert "z***@long-lived-example[.]com" in reply
     assert "+1******1212" in reply
     assert _EMAIL not in reply
     assert _PHONE not in reply

@@ -61,7 +61,11 @@ class DomainAgeSource:
         parsed = parse_email(target)
         if parsed is None:
             return _result("suspicious", "Domain age: address syntax is not valid")
-        domain = parsed[1]
+        return await self.lookup_domain(parsed[1], client)
+
+    async def lookup_domain(self, domain: str, client: httpx.AsyncClient) -> SourceResult:
+        """Age one host name. Email and link checks both end up here."""
+        domain = ascii_domain(domain)
         tld = domain.rsplit(".", 1)[-1]
         servers = await self._servers(client)
         base = servers.get(tld)
@@ -77,7 +81,9 @@ class DomainAgeSource:
                 headers={"Accept": "application/rdap+json"},
                 follow_redirects=True,
             )
-            if response.status_code == 404:
+            # 404 is "not registered". Some registries (.org) answer a subdomain
+            # such as www.wikipedia.org with 400, so try the parent then too.
+            if response.status_code in (400, 404):
                 continue
             if response.status_code >= 400:
                 raise SourceFailure(f"HTTP {response.status_code}")
@@ -144,6 +150,18 @@ def _result(
         summary=summary,
         detail=payload,
     )
+
+
+def ascii_domain(domain: str) -> str:
+    """RDAP wants the punycode form. ``pаypal.com`` becomes ``xn--pypal-4ve.com``."""
+    labels = domain.lower().strip(".").split(".")
+    converted: list[str] = []
+    for label in labels:
+        try:
+            converted.append(label.encode("idna").decode("ascii") if label else label)
+        except UnicodeError:
+            converted.append(label)
+    return ".".join(converted)
 
 
 def _rdap_names(domain: str) -> list[str]:

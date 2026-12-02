@@ -11,11 +11,11 @@ import logging
 from collections.abc import Awaitable, Callable
 
 import httpx
-from telegram import Update
+from telegram import LinkPreviewOptions, Update
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
 from scam_cemetery.config import Settings
-from scam_cemetery.formatting import format_report, split_for_telegram
+from scam_cemetery.formatting import defang, format_report, split_for_telegram
 from scam_cemetery.models import CheckResult
 from scam_cemetery.pipeline import Checker, Pipeline
 from scam_cemetery.scans import watch_virustotal
@@ -31,7 +31,9 @@ NO_LINK_MESSAGE = (
 HELP_MESSAGE = (
     "Paste a link, an email address, or a phone number and I'll check it.\n"
     "\n"
-    "Links use Google Safe Browsing, VirusTotal, and URLhaus.\n"
+    "Links use Google Safe Browsing, VirusTotal, and URLhaus, plus brand-lookalike\n"
+    "and domain-age checks that catch scams too new for those lists.\n"
+    "Links in my replies are broken on purpose (hxxps, [.]) so they can't be tapped.\n"
     "Email addresses also get DNS, domain age, disposable-domain, and lookalike checks.\n"
     "Phone numbers are checked offline. Numverify runs only if a key is set.\n"
     "\n"
@@ -40,6 +42,7 @@ HELP_MESSAGE = (
     "/archive keeps your latest check past the 90-day cleanup."
 )
 MAX_ITEMS_PER_MESSAGE = 3
+_NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 
 Send = Callable[[str], Awaitable[None]]
 Schedule = Callable[[Awaitable[None]], None]
@@ -92,7 +95,7 @@ async def handle_text(
             # Pipeline failures are caught lower down; this is a bug in our code.
             # Log the type only. The message text can be an email or a phone number.
             logger.exception("check failed for user=%s type=%s", user_id, subject.kind)
-            blocks.append(f"I couldn't finish checking {subject.display}.")
+            blocks.append(f"I couldn't finish checking {defang(subject.display)}.")
             continue
         blocks.append(format_report(result))
         logger.info(
@@ -222,7 +225,8 @@ async def _on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     async def send(text: str) -> None:
-        await message.reply_text(text)
+        # Belt and braces: the text is defanged, and no preview card is fetched.
+        await message.reply_text(text, link_preview_options=_NO_PREVIEW)
 
     def schedule(work: Awaitable[None]) -> None:
         # The application is running here, so create_task tracks the scan until shutdown.

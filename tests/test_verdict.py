@@ -208,7 +208,7 @@ def test_report_has_the_verdict_and_one_line_per_source():
     text = format_report(result)
     lines = text.splitlines()
     assert lines[0] == "NO-GO"
-    assert "https://evil.example/phish" in lines
+    assert "hxxps://evil[.]example/phish" in lines
     assert "Google Safe Browsing: flagged MALWARE" in lines
     assert "VirusTotal: no engines flagged it" in lines
     assert "URLhaus: skipped (no API key)" in lines
