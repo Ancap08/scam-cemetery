@@ -50,10 +50,9 @@ class Judgment:
 class CheckResult:
     """One finished check.
 
-    ``url`` is what the reply shows. For an email or a phone number that is the
-    redacted form, never the raw value. ``subject_hash`` is the SHA-256 of the
-    canonical form (the link, the lowercased email, or E.164). ``scan_url`` is
-    the domain URL a VirusTotal follow-up should submit. It is not stored.
+    ``url`` is the display value shown in the reply: a hostname, redacted
+    email address, or redacted phone number. ``subject_hash`` is the SHA-256
+    of the canonical form (the link, the lowercased email, or E.164).
     """
 
     url: str
@@ -62,4 +61,3 @@ class CheckResult:
     subject_type: str = "url"
     subject_hash: str = ""
     subject_display: str = ""
-    scan_url: str = ""

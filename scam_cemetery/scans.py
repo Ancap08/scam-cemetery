@@ -4,15 +4,17 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 
 import httpx
 
-from scam_cemetery.formatting import format_report, split_for_telegram
-from scam_cemetery.models import CheckResult, SourceResult
-from scam_cemetery.pipeline import Pipeline
+from scam_cemetery.formatting import defang, format_report, split_for_telegram
+from scam_cemetery.models import CheckResult
+from scam_cemetery.pipeline import Checker, Pipeline, scrub_source
 from scam_cemetery.sources.base import SourceFailure
 from scam_cemetery.sources.virustotal import DeadlineExceeded, VirusTotalSource
 from scam_cemetery.storage import CheckStore
+from scam_cemetery.subjects import scrub_text
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +30,7 @@ async def watch_virustotal(
     url: str,
     client: httpx.AsyncClient,
     prior: CheckResult,
-    pipeline: Pipeline,
+    pipeline: Pipeline | Checker,
     store: CheckStore,
     user_id: int,
     send: Send,
@@ -53,7 +55,8 @@ async def watch_virustotal(
         await send(SCAN_TIMEOUT_MESSAGE)
         return
     except SourceFailure as exc:
-        await send(f"VirusTotal scan was not submitted ({exc.reason}).")
+        reason = defang(scrub_text(exc.reason, url, prior.url))
+        await send(f"VirusTotal scan was not submitted ({reason}).")
         return
     except Exception as exc:
         logger.warning("virustotal submit failed (%s)", type(exc).__name__)
@@ -76,7 +79,8 @@ async def watch_virustotal(
             await send(SCAN_TIMEOUT_MESSAGE)
             return
         except SourceFailure as exc:
-            await send(f"VirusTotal scan check failed ({exc.reason}).")
+            reason = defang(scrub_text(exc.reason, url, prior.url))
+            await send(f"VirusTotal scan check failed ({reason}).")
             return
         except Exception as exc:
             logger.warning("virustotal poll failed (%s)", type(exc).__name__)
@@ -84,25 +88,13 @@ async def watch_virustotal(
             return
         if polled is None:
             continue
-        sources = _replace_source(prior.sources, polled)
-        # Save the same display string as the first reply. For an email that is
-        # the redacted address; ``url`` here is only what VirusTotal scanned.
+        polled = scrub_source(polled, url, prior.url)
+        sources = [polled if item.source == polled.source else item for item in prior.sources]
         judgment = await pipeline.judge(prior.url, sources, subject_type=prior.subject_type)
-        result = CheckResult(
-            url=prior.url,
-            sources=sources,
-            judgment=judgment,
-            subject_type=prior.subject_type,
-            subject_hash=prior.subject_hash,
-            subject_display=prior.subject_display or prior.url,
-            scan_url=prior.scan_url,
-        )
+        judgment = replace(judgment, reason=scrub_text(judgment.reason, url, prior.url))
+        result = replace(prior, sources=sources, judgment=judgment)
         store.save(result, telegram_user_id=user_id)
         text = "VirusTotal finished scanning.\n\n" + format_report(result)
         for chunk in split_for_telegram(text):
             await send(chunk)
         return
-
-
-def _replace_source(sources: list[SourceResult], replacement: SourceResult) -> list[SourceResult]:
-    return [replacement if item.source == replacement.source else item for item in sources]

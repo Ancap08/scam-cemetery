@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from scam_cemetery.models import CheckResult
+from scam_cemetery.url_extract import url_hostname
 
 logger = logging.getLogger(__name__)
 
@@ -67,10 +68,10 @@ class CheckStore:
         if kind in {"email", "phone"}:
             display = result.subject_display or "[redacted]"
         else:
-            display = result.subject_display or result.url
+            display = url_hostname(result.subject_display or result.url)
         digest = result.subject_hash
         if not digest and kind == "url":
-            digest = hashlib.sha256(display.encode("utf-8")).hexdigest()
+            digest = hashlib.sha256(result.url.encode("utf-8")).hexdigest()
         cursor = self._conn.execute(
             """
             INSERT INTO checks (

@@ -100,7 +100,7 @@ def extract_urls(text: str) -> list[str]:
         occupied.append((match.start(), match.end()))
 
     # Explicit links keep their spans. A bare host that sits inside an email
-    # does not: the address is the thing to check, not a piece of it.
+    # does not. An email in the path or query belongs to the link.
     email_spans = [
         match.span()
         for match in _EMAIL_SPAN.finditer(refanged)
@@ -110,7 +110,7 @@ def extract_urls(text: str) -> list[str]:
     for match in _BARE_URL.finditer(refanged):
         if _overlaps(match.start(), match.end(), occupied):
             continue
-        if _overlaps(match.start(), match.end(), email_spans):
+        if _overlaps(match.start("host"), match.end("host"), email_spans):
             continue
         raw = match.group("host") + match.group("rest")
         if _bare_looks_like_filename(match.group("host"), match.group("rest")):
@@ -129,6 +129,14 @@ def extract_urls(text: str) -> list[str]:
         seen.add(url)
         unique.append(url)
     return unique
+
+
+def url_hostname(url: str) -> str:
+    """Return the public display value for a URL or an already-redacted hostname."""
+    try:
+        return urlsplit(url if "://" in url else f"//{url}").hostname or "[redacted URL]"
+    except ValueError:
+        return "[redacted URL]"
 
 
 def refang(text: str) -> str:
@@ -217,7 +225,7 @@ def find_url_spans(refanged: str) -> tuple[list[tuple[int, int]], list[tuple[int
     for match in _BARE_URL.finditer(refanged):
         if _overlaps(match.start(), match.end(), scheme):
             continue
-        if _overlaps(match.start(), match.end(), emails):
+        if _overlaps(match.start("host"), match.end("host"), emails):
             continue
         if _bare_looks_like_filename(match.group("host"), match.group("rest")):
             continue

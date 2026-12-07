@@ -1,15 +1,15 @@
 """Turn a chat message into links, email addresses, and phone numbers.
 
 Links come first, then email addresses, then phone numbers. The raw email or
-phone is only held in memory for the lookup. What gets stored and shown is a
-hash of the canonical form and a redacted display form.
+phone is only held in memory for the lookup. URL paths and query strings are
+private too. Stored records use a hash and a redacted display form.
 """
 
 import hashlib
 import re
 from dataclasses import dataclass
 from typing import Any, Literal
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, quote_plus, unquote, urlsplit
 
 import phonenumbers
 from phonenumbers import (
@@ -19,7 +19,7 @@ from phonenumbers import (
     is_valid_number,
 )
 
-from scam_cemetery.url_extract import extract_urls, find_url_spans, refang
+from scam_cemetery.url_extract import extract_urls, find_url_spans, refang, url_hostname
 
 SubjectKind = Literal["url", "email", "phone"]
 
@@ -71,11 +71,14 @@ def extract_subjects(text: str, *, default_region: str = "US") -> list[Subject]:
     if not text or not text.strip():
         return []
 
-    links = [Subject(kind="url", canonical=url, display=url) for url in extract_urls(text)]
+    links = [
+        Subject(kind="url", canonical=url, display=url_hostname(url)) for url in extract_urls(text)
+    ]
     prepared = refang(text)
     scheme_spans, bare_spans = find_url_spans(prepared)
-    emails = _emails(prepared, scheme_spans)
-    occupied = [*scheme_spans, *bare_spans, *(item[0] for item in emails)]
+    url_spans = [*scheme_spans, *bare_spans]
+    emails = _emails(prepared, url_spans)
+    occupied = [*url_spans, *(item[0] for item in emails)]
     phones = _phones(prepared, default_region, occupied)
     return [*links, *(item[1] for item in emails), *phones]
 
@@ -120,7 +123,7 @@ def redact_phone(e164: str, country_code: int) -> str:
 
 
 def scrub_text(text: str, secret: str, replacement: str) -> str:
-    """Replace a raw email or phone number with its redacted display form."""
+    """Scrub a private lookup value from source text or an explanation."""
     if not secret or secret == replacement:
         return text
     for variant in _secret_variants(secret):
@@ -139,13 +142,13 @@ def scrub_value(value: Any, secret: str, replacement: str) -> Any:
 
 
 def _emails(
-    prepared: str, scheme_spans: list[tuple[int, int]]
+    prepared: str, url_spans: list[tuple[int, int]]
 ) -> list[tuple[tuple[int, int], Subject]]:
     found: list[tuple[tuple[int, int], Subject]] = []
     seen: set[str] = set()
     for match in _EMAIL.finditer(prepared):
         span = match.span()
-        if _overlaps(span[0], span[1], scheme_spans):
+        if _overlaps(span[0], span[1], url_spans):
             continue
         parsed = parse_email(match.group(0))
         if parsed is None:
@@ -198,7 +201,21 @@ def _phones(
 
 def _secret_variants(secret: str) -> list[str]:
     variants = [secret]
-    if "@" in secret:
+    if secret.startswith(("http://", "https://")):
+        parts = urlsplit(secret)
+        variants.extend([quote(secret), quote(secret, safe=""), quote_plus(secret)])
+        if parts.path and parts.path != "/":
+            variants.append(parts.path)
+        if parts.query:
+            variants.append("?" + parts.query)
+        # A provider can echo just a token. Skip short values that also occur
+        # in unrelated fields and prose, such as a one-digit query parameter.
+        private_values = [unquote(segment) for segment in parts.path.split("/")]
+        private_values.extend(value for _, value in parse_qsl(parts.query))
+        for value in private_values:
+            if len(value) >= 8 and value not in (parts.hostname or ""):
+                variants.extend([value, quote(value, safe=""), quote_plus(value)])
+    elif "@" in secret:
         local = secret.split("@", 1)[0]
         # A long local part is itself identifying. Short ones ("ann") are not
         # worth blanking out of unrelated words.

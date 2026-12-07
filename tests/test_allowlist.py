@@ -72,6 +72,18 @@ def test_settings_parse_the_allowlist_and_reject_garbage():
         Settings.from_env(_env(DEFAULT_PHONE_REGION="NOPE"))
 
 
+def test_virustotal_submission_requires_explicit_opt_in():
+    assert not Settings.from_env(_env(VIRUSTOTAL_API_KEY="vt-key")).virustotal_submit_unknown_urls
+    assert Settings.from_env(
+        _env(VIRUSTOTAL_SUBMIT_UNKNOWN_URLS="true")
+    ).virustotal_submit_unknown_urls
+    assert not Settings.from_env(
+        _env(VIRUSTOTAL_SUBMIT_UNKNOWN_URLS="false")
+    ).virustotal_submit_unknown_urls
+    with pytest.raises(ConfigError, match="VIRUSTOTAL_SUBMIT_UNKNOWN_URLS"):
+        Settings.from_env(_env(VIRUSTOTAL_SUBMIT_UNKNOWN_URLS="typo"))
+
+
 async def test_stranger_gets_silence_and_nothing_is_stored(tmp_path):
     store = CheckStore(tmp_path / "checks.db")
     sent: list[str] = []
@@ -113,7 +125,7 @@ async def test_allowed_user_gets_checking_before_the_verdict(tmp_path):
     assert sent[0] == CHECKING_MESSAGE
     assert pipeline.saw_checking_first is True
     assert sent[1].startswith("GO")
-    assert "hxxps://example[.]com/docs" in sent[1]
+    assert "example[.]com" in sent[1]
     assert store.archive_latest(42) is not None
     store.close()
 
@@ -160,8 +172,8 @@ async def test_no_link_asks_for_one_and_multiple_links_are_counted(tmp_path):
         send=send,
     )
     assert sent[0] == "checking 3 links..."
-    assert "hxxps://ex0[.]example/" in sent[1]
-    assert "hxxps://ex2[.]example/" in sent[1]
+    assert "ex0[.]example" in sent[1]
+    assert "ex2[.]example" in sent[1]
     assert "ex3[.]example" not in sent[1]
     assert "I only checked the first 3 links." in sent[1]
     store.close()
@@ -184,7 +196,7 @@ async def test_a_malformed_link_does_not_block_the_valid_one(tmp_path):
         send=send,
     )
     assert sent[0] == CHECKING_MESSAGE
-    assert "hxxps://ok[.]example/x" in sent[1]
+    assert "ok[.]example" in sent[1]
     assert "example.com:abc" not in sent[1]
     store.close()
 
@@ -196,12 +208,12 @@ async def test_a_long_reply_is_split_under_the_telegram_limit(tmp_path):
     async def send(text: str) -> None:
         sent.append(text)
 
-    links = " ".join(f"https://ex{i}.example/{'a' * 1800}" for i in range(3))
+    links = " ".join(f"https://ex{i}.example/page" for i in range(3))
     await handle_text(
         user_id=42,
         text=links,
         allowed=ALLOWED,
-        pipeline=_ScriptedPipeline(sent),
+        pipeline=_ScriptedPipeline(sent, summary="source detail " * 130),
         store=store,
         client=_unused_client(),
         send=send,
@@ -210,8 +222,8 @@ async def test_a_long_reply_is_split_under_the_telegram_limit(tmp_path):
     assert len(followups) >= 2
     assert all(len(part) <= 4096 for part in followups)
     joined = "\n".join(followups)
-    assert "hxxps://ex0[.]example/" in joined
-    assert "hxxps://ex2[.]example/" in joined
+    assert "ex0[.]example" in joined
+    assert "ex2[.]example" in joined
     store.close()
 
 
@@ -233,8 +245,9 @@ class _BoomPipeline:
 
 
 class _ScriptedPipeline:
-    def __init__(self, sent: list[str]) -> None:
+    def __init__(self, sent: list[str], summary: str = "Google Safe Browsing: no matches") -> None:
         self.sent = sent
+        self.summary = summary
         self.saw_checking_first = False
 
     async def check(self, url: str, client: httpx.AsyncClient) -> CheckResult:
@@ -247,7 +260,7 @@ class _ScriptedPipeline:
                     source="google_safe_browsing",
                     display_name="Google Safe Browsing",
                     status="clean",
-                    summary="Google Safe Browsing: no matches",
+                    summary=self.summary,
                 )
             ],
             judgment=Judgment(verdict="GO", reason="Clean.", judge="rules"),

@@ -1,16 +1,20 @@
-"""Raw email addresses and phone numbers are not stored or logged."""
+"""Private lookup values stay out of replies, logs, and new history records."""
 
 import hashlib
+import json
 import logging
 import sqlite3
 from datetime import UTC, datetime
+from urllib.parse import quote_plus
 
 import httpx
 
 from scam_cemetery.bot import handle_text
+from scam_cemetery.judges.grok import GrokJudge
 from scam_cemetery.judges.rules import RulesJudge
 from scam_cemetery.models import SourceResult
 from scam_cemetery.pipeline import Checker, Pipeline
+from scam_cemetery.sources.base import SourceFailure
 from scam_cemetery.sources.disposable import DisposableDomainSource
 from scam_cemetery.sources.domain_age import DomainAgeSource
 from scam_cemetery.sources.domain_target import DomainThreatAdapter
@@ -217,6 +221,102 @@ async def test_a_real_check_does_not_store_or_log_the_raw_value(tmp_path, caplog
     assert _PHONE not in caplog.text
     assert "19005551212" not in caplog.text
     assert "900555" not in caplog.text
+
+
+async def test_link_lookup_uses_full_url_and_redacts_the_model_reply_and_history(tmp_path, caplog):
+    path_secret = "reset-path-9f3c"
+    query_secret = "signed-ticket-7d2e"
+    url = f"https://account.example/{path_secret}?ticket={query_secret}"
+    secrets = (path_secret, query_secret)
+    path = tmp_path / "checks.db"
+    store = CheckStore(path)
+    replies = []
+    looked_up = []
+    model_subjects = []
+
+    class EchoingFailure(_Echo):
+        name = "echo_failure"
+
+        async def lookup(self, target, client):
+            raise SourceFailure(f"lookup failed for {quote_plus(target)}")
+
+    async def send(text):
+        replies.append(text)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if request.url.host == "safebrowsing.googleapis.com":
+            looked_up.extend(entry["url"] for entry in body["threatInfo"]["threatEntries"])
+            return httpx.Response(200, json={})
+        assert request.url.host == "judge.example"
+        payload = json.loads(body["messages"][1]["content"])
+        model_subjects.append(payload["url"])
+        for secret in secrets:
+            assert secret not in request.content.decode()
+        reason = f"Checked {path_secret} and {query_secret}."
+        message = {"content": json.dumps({"verdict": "GO", "reason": reason})}
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    caplog.set_level(logging.INFO, logger="scam_cemetery")
+    async with mock_client(handler) as client:
+        judge = GrokJudge(
+            "fake-key", model="fake-model", base_url="https://judge.example", client=client
+        )
+        pipeline = Pipeline(
+            [SafeBrowsingSource("fake-key"), _Echo(), EchoingFailure()],
+            [judge, RulesJudge()],
+            timeout=5,
+        )
+        await handle_text(
+            user_id=7,
+            text=url,
+            allowed={7},
+            pipeline=pipeline,
+            store=store,
+            client=client,
+            send=send,
+        )
+    assert looked_up == [url]
+    assert model_subjects == ["account.example"]
+    assert replies[1].splitlines()[1] == "account[.]example"
+    assert "Grok:" in replies[1]
+    row = store.get(1)
+    assert row["url"] == row["subject_display"] == "account.example"
+    assert row["subject_hash"] == hashlib.sha256(url.encode()).hexdigest()
+    store.close()
+    for secret in secrets:
+        assert secret not in replies[1]
+        assert secret not in caplog.text
+        assert secret.encode() not in path.read_bytes()
+
+
+async def test_bot_logs_only_the_exception_type_if_a_link_check_fails(tmp_path, caplog):
+    url = "https://account.example/reset?token=synthetic-private-value"
+    store = CheckStore(tmp_path / "checks.db")
+    replies = []
+
+    class BrokenPipeline(Pipeline):
+        async def check(self, target, client):
+            raise RuntimeError(f"failure while checking {target}")
+
+    async def send(text):
+        replies.append(text)
+
+    async with mock_client(lambda request: httpx.Response(500)) as client:
+        await handle_text(
+            user_id=7,
+            text=url,
+            allowed={7},
+            pipeline=BrokenPipeline([], [RulesJudge()], timeout=5),
+            store=store,
+            client=client,
+            send=send,
+        )
+    assert replies == ["checking...", "I couldn't finish checking account[.]example."]
+    assert "RuntimeError" in caplog.text
+    assert "synthetic-private-value" not in caplog.text
+    assert store.get(1) is None
+    store.close()
 
 
 def _assert_secrets_absent(path) -> None:

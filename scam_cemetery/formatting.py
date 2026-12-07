@@ -7,6 +7,7 @@ so a NO-GO reply never hands the reader a link they can tap.
 import re
 
 from scam_cemetery.models import CheckResult
+from scam_cemetery.url_extract import url_hostname
 
 # Telegram rejects a text message longer than this.
 TELEGRAM_TEXT_LIMIT = 4096
@@ -39,7 +40,10 @@ def format_report(result: CheckResult) -> str:
     body = "\n".join(source_lines)
     verdict = result.judgment.verdict
     headline = _HEADLINES.get(verdict, verdict)
-    text = f"{headline}\n{result.url}\n\n{body}\n\n{label}: {reason}"
+    subject = result.url
+    if result.subject_type == "url":
+        subject = url_hostname(subject).replace(".", "[.]")
+    text = f"{headline}\n{subject}\n\n{body}\n\n{label}: {reason}"
     if verdict == "GO":
         text += f"\n\n{GO_ADVICE}"
     return defang(text)

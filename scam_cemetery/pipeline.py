@@ -4,9 +4,9 @@ Each lookup gets the same timeout, and they run together. A slow or failed
 source becomes a result and does not cancel the others. Judges are tried in
 list order. The last one should be RulesJudge, which always answers.
 
-``Checker`` picks the link, email, or phone pipeline. Email and phone results
-store the redacted display form. The raw value is scrubbed out of summaries
-before the judge sees them.
+``Checker`` picks the link, email, or phone pipeline. The judge and check
+history use the redacted display value. Sources receive the original lookup
+value and their results are scrubbed before they leave the pipeline.
 """
 
 import asyncio
@@ -26,6 +26,7 @@ from scam_cemetery.sources.base import (
 )
 from scam_cemetery.sources.virustotal import VirusTotalSource
 from scam_cemetery.subjects import Subject, scrub_text, scrub_value
+from scam_cemetery.url_extract import url_hostname
 
 logger = logging.getLogger(__name__)
 
@@ -67,25 +68,23 @@ class Pipeline:
         subject_type: str = "url",
         display: str | None = None,
         subject_hash: str = "",
-        scan_url: str = "",
     ) -> CheckResult:
-        shown = url if display is None else display
-        if subject_type != "url" and display is None:
+        if subject_type == "url":
+            shown = url_hostname(url)
+        elif display is None:
             raise ValueError("email and phone checks need a redacted display")
-        results = list(
-            await asyncio.gather(
-                *(self._run_source(source, url, client) for source in self._sources)
-            )
+        else:
+            shown = display
+        results = await asyncio.gather(
+            *(self._run_source(source, url, shown, client) for source in self._sources)
         )
-        if subject_type != "url":
-            results = [_scrub_source(item, url, shown) for item in results]
+        results = [scrub_source(item, url, shown) for item in results]
         judgment = await self.judge(shown, results, subject_type=subject_type)
-        if subject_type != "url":
-            judgment = Judgment(
-                verdict=judgment.verdict,
-                reason=scrub_text(judgment.reason, url, shown),
-                judge=judgment.judge,
-            )
+        judgment = Judgment(
+            verdict=judgment.verdict,
+            reason=scrub_text(judgment.reason, url, shown),
+            judge=judgment.judge,
+        )
         digest = subject_hash or hashlib.sha256(url.encode("utf-8")).hexdigest()
         return CheckResult(
             url=shown,
@@ -94,13 +93,13 @@ class Pipeline:
             subject_type=subject_type,
             subject_hash=digest,
             subject_display=shown,
-            scan_url=scan_url,
         )
 
     async def _run_source(
         self,
         source: ThreatSource,
         url: str,
+        display: str,
         client: httpx.AsyncClient,
     ) -> SourceResult:
         if not source.is_configured():
@@ -114,9 +113,9 @@ class Pipeline:
             logger.warning("%s lookup timed out", source.name)
             return timeout_result(source.name, source.display_name)
         except SourceFailure as exc:
-            # reason is status code / query_status only. Never the key or the URL.
-            logger.warning("%s lookup failed (%s)", source.name, exc.reason)
-            return error_result(source.name, source.display_name, exc.reason)
+            reason = scrub_text(exc.reason, url, display)
+            logger.warning("%s lookup failed (%s)", source.name, reason)
+            return error_result(source.name, source.display_name, reason)
         except Exception as exc:
             # Other exception text can include a request URL, and Safe Browsing
             # puts its key in that URL. Log the type only.
@@ -203,20 +202,16 @@ class Checker:
         if subject.kind == "url":
             return await self._url.check(subject.canonical, client)
         pipeline = self._email if subject.kind == "email" else self._phone
-        scan_url = ""
-        if subject.kind == "email" and subject.domain:
-            scan_url = f"https://{subject.domain}/"
         return await pipeline.check(
             subject.canonical,
             client,
             subject_type=subject.kind,
             display=subject.display,
             subject_hash=subject.digest,
-            scan_url=scan_url,
         )
 
 
-def _scrub_source(result: SourceResult, secret: str, replacement: str) -> SourceResult:
+def scrub_source(result: SourceResult, secret: str, replacement: str) -> SourceResult:
     return SourceResult(
         source=result.source,
         display_name=result.display_name,

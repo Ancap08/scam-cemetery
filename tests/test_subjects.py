@@ -72,6 +72,19 @@ def test_email_inside_a_url_is_not_a_second_subject():
     assert subjects[0].canonical == "https://example.com/a"
 
 
+def test_mailbox_in_a_bare_url_is_not_a_second_subject():
+    for url in (
+        "example.com/reset/someone@private.example",
+        "example.com/reset?email=someone@private.example",
+    ):
+        subjects = extract_subjects(f"{url} and john.smith@contact.example")
+        assert [item.canonical for item in subjects] == [
+            f"https://{url}",
+            "john.smith@contact.example",
+        ]
+        assert subjects[0].display == "example.com"
+
+
 def test_a_phone_inside_a_url_is_not_a_second_subject():
     text = "https://example.com/1-800-555-0199"
     subjects = extract_subjects(text)
