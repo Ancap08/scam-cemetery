@@ -47,7 +47,7 @@
 ## Known limits
 
 - No live call to Telegram, xAI, the vendors, DNS, or RDAP is part of CI. The request shapes are tested against mocks.
-- A brand-new URL that VirusTotal has not scanned is GO when another configured source is clean, and CAUTION when nothing came back clean. The same rule applies to an email domain.
+- An opted-in VirusTotal scan keeps an otherwise clean result at CAUTION until the follow-up. With submissions disabled, an unscanned URL or email domain is judged using the sources that did return results.
 - Bare IP addresses, `localhost`, and internationalized domains are not extracted. `http://1.2.3.4/...` is, because it has a scheme.
 - Filenames such as `notes.txt` are not treated as links. A real site whose suffix is in that small denylist (`txt`, `pdf`, `py`, ...) and that was pasted with no scheme is also skipped.
 - Redirects are not followed by this bot. The vendors may follow them on their side. RDAP requests do follow redirects.
@@ -57,7 +57,7 @@
 - `DEFAULT_PHONE_REGION` misreads a foreign number written without a country code. `+44 ...` is fine. `020 ...` is only read as London when the region is GB.
 - The disposable list is a snapshot and will go stale. It can also false-positive. Subdomains of a listed domain are treated as listed.
 - The lookalike list is small and US-centred. `apple` and `ups` are not fuzzy-matched. `apply.com` is not flagged. A scammer who registers the brand name on a country domain (`chase.co`) is treated as the brand.
-- Shortened links (`bit.ly/...`) are checked as the shortener, not the destination. The lookalike and age checks see the shortener's domain.
+- Shortened links such as `bit.ly/...` are checked as submitted. Known shortener domains cap an otherwise clean result at CAUTION, including after a VirusTotal follow-up. The shortener list is limited and the bot leaves redirects unresolved.
 - A phish hosted on an old or shared domain (a hacked site, `*.github.io`, `*.pages.dev`) passes the age and lookalike checks. Only the blocklists can catch it.
 - Email threat intel checks `https://the-domain/`, not the mailbox. A phish that lives on a path can be missed.
 - RDAP dates are the top-level registration event only. Some registries put the date somewhere else; those come back unknown. A mail subdomain that RDAP does not know is followed by its parent, stopping before a public suffix such as `co.uk`, so `mail.new-domain.com` is aged as `new-domain.com`. The suffix list is small.

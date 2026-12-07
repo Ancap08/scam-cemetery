@@ -20,9 +20,9 @@ Sources run in parallel with individual timeouts. The [rules](scam_cemetery/judg
 
 - **NO-GO** when any source flags the item as malicious.
 - **CAUTION** when a source finds a suspicious signal or no source returns a clean result.
-- **GO** when at least one source returns a clean result and none report a malicious or suspicious signal. This is based on the results available so far, including when a VirusTotal scan is still pending.
+- **GO** when at least one source returns a clean result and none report a malicious or suspicious signal, subject to the limits below.
 
-The bot checks the submitted URL. For a shortened link, the host checks see the shortener and the bot leaves redirects unresolved. See the [design notes and known limits](DECISIONS.md) for details.
+A queued VirusTotal scan or an unresolved destination on a known shortener caps the verdict at **CAUTION**. An otherwise clean result names the incomplete check in its headline. A completed VirusTotal scan can change the verdict. The bot leaves redirects unresolved. See the [design notes and known limits](DECISIONS.md) for details.
 
 ## Try the tests without API keys
 

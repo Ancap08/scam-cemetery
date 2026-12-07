@@ -40,6 +40,8 @@ def format_report(result: CheckResult) -> str:
     body = "\n".join(source_lines)
     verdict = result.judgment.verdict
     headline = _HEADLINES.get(verdict, verdict)
+    if result.judgment.qualifier:
+        headline = f"{headline} · {result.judgment.qualifier}"
     subject = result.url
     if result.subject_type == "url":
         subject = url_hostname(subject).replace(".", "[.]")

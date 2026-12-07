@@ -259,11 +259,19 @@ def _prior():
 
 
 @pytest.mark.parametrize(
-    ("opt_in", "has_report", "kind"),
-    [(None, False, "url"), ("true", False, "url"), ("true", True, "url"), ("true", False, "email")],
+    ("opt_in", "has_report", "target", "flags"),
+    [
+        (None, False, "url", (0, 0)),
+        ("true", False, "url", (0, 1)),
+        ("true", False, "url", (0, 0)),
+        ("true", False, "url", (1, 0)),
+        ("true", True, "url", (0, 0)),
+        ("true", False, "email", (0, 1)),
+        ("true", False, "shortener", (0, 0)),
+    ],
 )
 async def test_telegram_submits_an_unknown_url_only_with_opt_in(
-    tmp_path, monkeypatch, opt_in, has_report, kind
+    tmp_path, monkeypatch, opt_in, has_report, target, flags
 ):
     from types import SimpleNamespace
     from urllib.parse import parse_qs
@@ -272,21 +280,26 @@ async def test_telegram_submits_an_unknown_url_only_with_opt_in(
     from scam_cemetery.config import Settings
     from scam_cemetery.pipeline import Checker
     from scam_cemetery.sources.domain_target import DomainThreatAdapter
+    from scam_cemetery.sources.safe_browsing import SafeBrowsingSource
     from scam_cemetery.sources.virustotal import url_identifier
     from tests.helpers import vt_body
 
-    if kind == "email":
+    browsing_flagged, scan_flagged = flags
+    if target == "email":
         text = "private-mailbox-68c2@new.example"
         canonical = "https://new.example/"
         display = "p***@new.example"
     else:
+        display = "bit.ly" if target == "shortener" else "new.example"
         text = canonical = (
-            "https://new.example/reset/private-path-9f3c?ticket=private-ticket-7d2e&handler=needs_scan"
+            f"https://{display}/reset/private-path-9f3c?ticket=private-ticket-7d2e&handler=needs_scan"
         )
-        display = "new.example"
     requests = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "safebrowsing.googleapis.com":
+            matches = [{"threatType": "MALWARE"}] if browsing_flagged else []
+            return httpx.Response(200, json={"matches": matches})
         assert request.url.host == "www.virustotal.com"
         requests.append(request.method)
         if request.method == "POST":
@@ -295,7 +308,11 @@ async def test_telegram_submits_an_unknown_url_only_with_opt_in(
         if "/analyses/" in request.url.path:
             return httpx.Response(
                 200,
-                json={"data": {"attributes": {"status": "completed", "stats": {"malicious": 1}}}},
+                json={
+                    "data": {
+                        "attributes": {"status": "completed", "stats": {"malicious": scan_flagged}}
+                    }
+                },
             )
         assert request.url.path.endswith(url_identifier(canonical))
         if has_report:
@@ -318,8 +335,11 @@ async def test_telegram_submits_an_unknown_url_only_with_opt_in(
         env["VIRUSTOTAL_SUBMIT_UNKNOWN_URLS"] = opt_in
     settings = Settings.from_env(env)
     source = VirusTotalSource(settings.virustotal_api_key)
-    url_pipeline = Pipeline([source], [RulesJudge()], timeout=5)
-    email_pipeline = Pipeline([DomainThreatAdapter(source)], [RulesJudge()], timeout=5)
+    safe_browsing = SafeBrowsingSource("fake-key")
+    url_pipeline = Pipeline([safe_browsing, source], [RulesJudge()], timeout=5)
+    email_pipeline = Pipeline(
+        [DomainThreatAdapter(safe_browsing), DomainThreatAdapter(source)], [RulesJudge()], timeout=5
+    )
     phone_pipeline = Pipeline([], [RulesJudge()], timeout=5)
     pipeline = Checker(url_pipeline, email_pipeline, phone_pipeline, virustotal=source)
     path = tmp_path / "checks.db"
@@ -361,16 +381,35 @@ async def test_telegram_submits_an_unknown_url_only_with_opt_in(
     assert replies[0] == "checking..."
     initial = store.get(1)
     assert initial["url"] == display
+    shortener_headline = "CAUTION · Shortened link destination unchecked"
     if opt_in and not has_report:
         assert requests == ["GET", "POST", "GET"]
-        assert "VirusTotal finished scanning." in replies[2]
-        assert "NO-GO" in replies[2]
+        if browsing_flagged:
+            initial_headline = "NO-GO"
+        elif target == "shortener":
+            initial_headline = shortener_headline
+        else:
+            initial_headline = "CAUTION · VirusTotal scan pending"
+        assert replies[1].splitlines()[0] == initial_headline
+        assert initial["verdict"] == initial_headline.split(" · ")[0]
+        assert "VirusTotal: scan pending" in replies[1]
+
+        if scan_flagged or browsing_flagged:
+            final_headline = "NO-GO"
+        elif target == "shortener":
+            final_headline = shortener_headline
+        else:
+            final_headline = "GO: no known threats"
+        assert replies[2].splitlines()[:3] == ["VirusTotal finished scanning.", "", final_headline]
+        assert "scan pending" not in replies[2]
         follow_up = store.get(2)
         assert follow_up["url"] == display
         assert follow_up["subject_hash"] == initial["subject_hash"]
     else:
         assert requests == ["GET"]
         assert len(replies) == 2
+        assert replies[1].splitlines()[0] == "GO: no known threats"
+        assert "scan pending" not in replies[1]
         assert store.get(2) is None
     store.close()
     for secret in ("private-path-9f3c", "private-ticket-7d2e", "private-mailbox-68c2"):

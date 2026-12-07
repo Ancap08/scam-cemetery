@@ -14,6 +14,7 @@ import httpx
 from telegram import LinkPreviewOptions, Update
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
+from scam_cemetery.check_limits import apply_check_limits
 from scam_cemetery.config import Settings
 from scam_cemetery.formatting import defang, format_report, split_for_telegram
 from scam_cemetery.models import CheckResult
@@ -83,6 +84,9 @@ async def handle_text(
     else:
         await send(f"checking {len(shown)} items...")
 
+    scanner = (
+        pipeline.virustotal() if schedule is not None and virustotal_submit_unknown_urls else None
+    )
     blocks: list[str] = []
     pending_scans: list[tuple[str, CheckResult]] = []
     for subject in shown:
@@ -91,6 +95,9 @@ async def handle_text(
                 result = await pipeline.check_subject(subject, client)
             else:
                 result = await pipeline.check(subject.canonical, client)
+            scan_pending = scanner is not None and _needs_virus_total_scan(result)
+            if scan_pending:
+                result = apply_check_limits(result, scan_pending=True)
             store.save(result, telegram_user_id=user_id)
         except Exception as exc:
             # An exception or traceback can contain the submitted value.
@@ -107,11 +114,7 @@ async def handle_text(
             subject.kind,
             subject.display,
         )
-        if (
-            schedule is not None
-            and virustotal_submit_unknown_urls
-            and _needs_virus_total_scan(result)
-        ):
+        if scan_pending:
             # Only the submission task needs the private target. Email checks scan the domain.
             target = f"https://{subject.domain}/" if subject.kind == "email" else subject.canonical
             pending_scans.append((target, result))
@@ -123,10 +126,7 @@ async def handle_text(
     # Several results can push one reply past Telegram's 4096-character cap.
     for chunk in split_for_telegram("\n\n".join(blocks)):
         await send(chunk)
-    if schedule is None or not pending_scans:
-        return
-    scanner = pipeline.virustotal()
-    if scanner is None:
+    if schedule is None or scanner is None:
         return
     for target, result in pending_scans:
         schedule(

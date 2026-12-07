@@ -44,6 +44,7 @@ class Judgment:
     verdict: Verdict
     reason: str
     judge: str
+    qualifier: str = ""
 
 
 @dataclass(frozen=True)
