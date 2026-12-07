@@ -1,16 +1,15 @@
-# Decisions
+# Design decisions
 
-v0.1 choices, each with the reason it was made. Limits that follow from those choices are at the bottom.
+## Initial design and later additions
 
 - **python-telegram-bot (v21, long polling).** One process, no webhook, and no inbound port to open on the VPS.
 - **httpx.** Async, and `MockTransport` lets the tests fake every vendor without another library.
-- **Three sources run together under one timeout each.** A slow Safe Browsing call must not delay the VirusTotal and URLhaus lines.
+- **Sources run in parallel with individual timeouts.** One slow lookup can time out while the other results still reach the verdict.
 - **Missing API key skips that source and says so.** A half-configured `.env` should still answer, not crash on startup.
-- **Grok is the judge, behind a `Judge` interface.** The verdict sentence is the part worth a model. The interface is where an open-source model, then OpenAI, will slot in later. Those backups are not built.
-- **Rules judge if xAI fails, is unconfigured, or disagrees with the table.** The bot still owes a verdict when the model is down. A positive or suspicious hit is not waved through, and a missing or failed source does not turn a clean result into CAUTION.
-- **xAI via `POST https://api.x.ai/v1/chat/completions`, model `grok-4.7`.** That is the OpenAI-compatible base URL the project asked for. `XAI_MODEL` overrides the id when xAI renames it. Chat completions is the legacy endpoint; newer xAI features land on the Responses API first.
+- **The rules set the verdict.** A malicious result takes precedence over suspicion, and either takes precedence over a clean result. A source that was skipped, failed, or returned an unknown result leaves the other signals to determine the verdict.
+- **Grok can write the explanation.** The `Judge` interface lets the pipeline use an xAI explanation when its verdict agrees with the rules. The bot uses the rules explanation when xAI is disabled, fails, or disagrees. The integration uses xAI's Chat Completions endpoint. Set `XAI_MODEL` to override the default model.
 - **Safe Browsing v4 `threatMatches.find`.** It is the lookup API: we send the URL, they say whether it is on a list. Empty body means clean.
-- **VirusTotal lookup first, then a scan when the URL is new.** The first reply stays fast. A missing report is submitted with `POST /api/v3/urls` and polled for about 60 seconds, and the result arrives as a second message. All VirusTotal calls share a budget of 4 per minute, which is the public free tier.
+- **VirusTotal lookup first, then a scan when the URL is new.** The first reply stays fast. A missing report is submitted with `POST /api/v3/urls` and polled for about 60 seconds, and the result arrives as a second message. All VirusTotal calls share a budget of four requests per minute.
 - **VirusTotal malicious means any engine (`malicious >= 1`).** Simple and conservative. It will sometimes false-positive.
 - **URLhaus `POST /v1/url/` with the `Auth-Key` header.** That is the documented single-URL lookup. Being listed is malicious even if the URL is offline; `no_results` is clean because the feed only contains malware URLs.
 - **Allowlist, and silence for everyone else.** A private checker should not explain itself to strangers or confirm the bot is alive.
@@ -26,8 +25,8 @@ v0.1 choices, each with the reason it was made. Limits that follow from those ch
 - **National phone numbers use `DEFAULT_PHONE_REGION` (default US) and must be valid.** A number with a country code is read as that country. Invalid numbers are not extracted.
 - **Email addresses and phone numbers are not stored or logged in full.** The row keeps a subject type, the SHA-256 of the canonical form (lowercased email, or E.164), and a redacted display form (`j***@paypal.com`, `+1******2671`). The raw value is scrubbed out of source text before it is judged or saved. An existing database gains the new columns with `ALTER TABLE`, which keeps the old rows. Cleanup and `/archive` are unchanged.
 - **Defang support is `hxxp`/`hxxps`, `[.]`, `(.)`, `{.}`, `[dot]`, `(dot)`, `[:]`, and `[at]` / `(at)` for email.** Those are the forms people actually paste. Userinfo (`user:password@host`) is stripped so a credential in a URL is not stored, and that address is not also checked as an email.
-- **The container runs as uid 1000 and stores the database on a named volume.** A named volume picks up that ownership, so `docker compose up` can write the sqlite file without a host-side `chown`. The image publishes no ports.
-- **Official `python:3.12-slim` image, compose on Ubuntu 24.04.** The VPS does not need its own Python; the image has 3.12.
+- **The container runs as uid 1000 and stores the database on a named volume.** A named volume picks up that ownership, so `docker compose up` can write the sqlite file without a host-side `chown`. The image publishes no ports. With the bot running, `docker compose cp bot:/app/data/checks.db ./checks.db` copies the database out of the container.
+- **Official `python:3.12-slim` image.** Docker supplies Python 3.12 for the container.
 - **Ruff and pytest in GitHub Actions on every push and pull request.** The tests never call the network. DNS and RDAP are fixtures.
 
 ## v1.1 (0.3.0)
