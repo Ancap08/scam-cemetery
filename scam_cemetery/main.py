@@ -1,5 +1,7 @@
 """Process entrypoint. Long polling only; nothing listens for inbound traffic."""
 
+import argparse
+import asyncio
 import logging
 import sys
 
@@ -8,6 +10,7 @@ import httpx
 from scam_cemetery import __version__
 from scam_cemetery.bot import build_application
 from scam_cemetery.config import ConfigError, Settings
+from scam_cemetery.demo import run_demo
 from scam_cemetery.judges.grok import GrokJudge
 from scam_cemetery.judges.rules import RulesJudge
 from scam_cemetery.pipeline import Checker, Pipeline
@@ -95,7 +98,16 @@ def build_pipeline(settings: Settings, judge_client: httpx.AsyncClient) -> Check
     )
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Check suspicious links in Telegram.")
+    parser.add_argument(
+        "--demo", action="store_true", help="Show sample verdicts offline and exit."
+    )
+    args = parser.parse_args(argv)
+    if args.demo:
+        asyncio.run(run_demo())
+        return
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",

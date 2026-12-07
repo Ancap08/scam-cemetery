@@ -8,6 +8,7 @@ from dataclasses import replace
 
 import httpx
 
+from scam_cemetery.check_limits import apply_check_limits
 from scam_cemetery.formatting import defang, format_report, split_for_telegram
 from scam_cemetery.models import CheckResult
 from scam_cemetery.pipeline import Checker, Pipeline, scrub_source
@@ -92,7 +93,7 @@ async def watch_virustotal(
         sources = [polled if item.source == polled.source else item for item in prior.sources]
         judgment = await pipeline.judge(prior.url, sources, subject_type=prior.subject_type)
         judgment = replace(judgment, reason=scrub_text(judgment.reason, url, prior.url))
-        result = replace(prior, sources=sources, judgment=judgment)
+        result = apply_check_limits(replace(prior, sources=sources, judgment=judgment))
         store.save(result, telegram_user_id=user_id)
         text = "VirusTotal finished scanning.\n\n" + format_report(result)
         for chunk in split_for_telegram(text):

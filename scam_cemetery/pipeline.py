@@ -15,6 +15,7 @@ import logging
 
 import httpx
 
+from scam_cemetery.check_limits import apply_check_limits
 from scam_cemetery.judges.base import Judge
 from scam_cemetery.models import CheckResult, Judgment, SourceResult
 from scam_cemetery.sources.base import (
@@ -86,7 +87,7 @@ class Pipeline:
             judge=judgment.judge,
         )
         digest = subject_hash or hashlib.sha256(url.encode("utf-8")).hexdigest()
-        return CheckResult(
+        result = CheckResult(
             url=shown,
             sources=results,
             judgment=judgment,
@@ -94,6 +95,7 @@ class Pipeline:
             subject_hash=digest,
             subject_display=shown,
         )
+        return apply_check_limits(result)
 
     async def _run_source(
         self,

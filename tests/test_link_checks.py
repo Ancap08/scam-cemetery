@@ -91,6 +91,23 @@ def test_link_host_reads_the_registrable_part_and_skips_ip_addresses():
     assert link_host("not a url") is None
 
 
+@pytest.mark.parametrize(
+    ("host", "expected_headline"),
+    [
+        ("bit.ly", "CAUTION · Shortened link destination unchecked"),
+        ("www.tinyurl.com", "CAUTION · Shortened link destination unchecked"),
+        ("bit.ly.example", "GO: no known threats"),
+    ],
+)
+async def test_an_unresolved_shortener_cannot_get_go(host, expected_headline):
+    from scam_cemetery.sources.safe_browsing import SafeBrowsingSource
+
+    pipeline = Pipeline([SafeBrowsingSource("fake-key")], [RulesJudge()], timeout=5)
+    async with mock_client(lambda request: httpx.Response(200, json={})) as client:
+        result = await pipeline.check(f"https://{host}/sample", client)
+    assert format_report(result).splitlines()[0] == expected_headline
+
+
 async def test_link_lookalike_flags_a_phish_that_no_blocklist_knows():
     pipeline = Pipeline(
         sources=[LinkLookalikeSource()],

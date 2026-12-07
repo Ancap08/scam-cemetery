@@ -52,7 +52,7 @@ def test_main_refuses_to_start_without_a_token(monkeypatch):
     ):
         monkeypatch.delenv(name, raising=False)
     with pytest.raises(SystemExit) as caught:
-        main()
+        main([])
     assert caught.value.code == 1
 
 
