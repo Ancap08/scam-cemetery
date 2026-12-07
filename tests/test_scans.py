@@ -6,8 +6,6 @@ import pytest
 from scam_cemetery.judges.rules import RulesJudge
 from scam_cemetery.pipeline import Pipeline
 from scam_cemetery.scans import watch_virustotal
-from scam_cemetery.sources.safe_browsing import SafeBrowsingSource
-from scam_cemetery.sources.urlhaus import URLhausSource
 from scam_cemetery.sources.virustotal import DeadlineExceeded, RequestBudget, VirusTotalSource
 from scam_cemetery.storage import CheckStore
 from tests.helpers import mock_client
@@ -240,7 +238,7 @@ def _prior():
     from scam_cemetery.models import CheckResult, Judgment, SourceResult
 
     return CheckResult(
-        url="https://new.example/a",
+        url="new.example",
         sources=[
             SourceResult(
                 source="google_safe_browsing",
@@ -260,72 +258,121 @@ def _prior():
     )
 
 
-async def test_handle_text_schedules_a_scan_only_when_virus_total_has_no_report(tmp_path):
-    from scam_cemetery.bot import handle_text
+@pytest.mark.parametrize(
+    ("opt_in", "has_report", "kind"),
+    [(None, False, "url"), ("true", False, "url"), ("true", True, "url"), ("true", False, "email")],
+)
+async def test_telegram_submits_an_unknown_url_only_with_opt_in(
+    tmp_path, monkeypatch, opt_in, has_report, kind
+):
+    from types import SimpleNamespace
+    from urllib.parse import parse_qs
 
-    calls = {"get": 0}
+    from scam_cemetery.bot import _on_text
+    from scam_cemetery.config import Settings
+    from scam_cemetery.pipeline import Checker
+    from scam_cemetery.sources.domain_target import DomainThreatAdapter
+    from scam_cemetery.sources.virustotal import url_identifier
+    from tests.helpers import vt_body
+
+    if kind == "email":
+        text = "private-mailbox-68c2@new.example"
+        canonical = "https://new.example/"
+        display = "p***@new.example"
+    else:
+        text = canonical = (
+            "https://new.example/reset/private-path-9f3c?ticket=private-ticket-7d2e&handler=needs_scan"
+        )
+        display = "new.example"
+    requests = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        host = request.url.host
-        if host == "safebrowsing.googleapis.com":
-            return httpx.Response(200, json={})
-        if host == "urlhaus-api.abuse.ch":
-            return httpx.Response(200, json={"query_status": "no_results"})
-        calls["get"] += 1
-        if calls["get"] == 1:
-            return httpx.Response(404, json={"error": "NotFoundError"})
-        from tests.helpers import vt_body
+        assert request.url.host == "www.virustotal.com"
+        requests.append(request.method)
+        if request.method == "POST":
+            assert parse_qs(request.content.decode()) == {"url": [canonical]}
+            return httpx.Response(200, json={"data": {"id": "analysis1"}})
+        if "/analyses/" in request.url.path:
+            return httpx.Response(
+                200,
+                json={"data": {"attributes": {"status": "completed", "stats": {"malicious": 1}}}},
+            )
+        assert request.url.path.endswith(url_identifier(canonical))
+        if has_report:
+            return httpx.Response(200, json=vt_body())
+        return httpx.Response(404)
 
-        return httpx.Response(200, json=vt_body())
+    async def no_wait(_: float) -> None:
+        pass
 
-    store = CheckStore(tmp_path / "checks.db")
-    pipeline = Pipeline(
-        sources=[
-            SafeBrowsingSource("gsb"),
-            VirusTotalSource("vt-key", budget=RequestBudget(limit=10, period=60)),
-            URLhausSource("uh"),
-        ],
-        judges=[RulesJudge()],
-        timeout=5,
-    )
-    sent: list[str] = []
-    scheduled: list[object] = []
+    async def fast_watch(**kwargs) -> None:
+        await watch_virustotal(**kwargs, sleep=no_wait, poll_interval=0)
 
-    async def send(text: str) -> None:
-        sent.append(text)
+    monkeypatch.setattr("scam_cemetery.bot.watch_virustotal", fast_watch)
+    env = {
+        "TELEGRAM_BOT_TOKEN": "123:test",
+        "ALLOWED_TELEGRAM_USER_IDS": "7",
+        "VIRUSTOTAL_API_KEY": "vt-key",
+    }
+    if opt_in is not None:
+        env["VIRUSTOTAL_SUBMIT_UNKNOWN_URLS"] = opt_in
+    settings = Settings.from_env(env)
+    source = VirusTotalSource(settings.virustotal_api_key)
+    url_pipeline = Pipeline([source], [RulesJudge()], timeout=5)
+    email_pipeline = Pipeline([DomainThreatAdapter(source)], [RulesJudge()], timeout=5)
+    phone_pipeline = Pipeline([], [RulesJudge()], timeout=5)
+    pipeline = Checker(url_pipeline, email_pipeline, phone_pipeline, virustotal=source)
+    path = tmp_path / "checks.db"
+    store = CheckStore(path)
+    replies = []
+    jobs = []
 
-    def schedule(work: object) -> None:
-        scheduled.append(work)
+    async def reply(text, *, link_preview_options):
+        assert link_preview_options.is_disabled
+        replies.append(text)
+
+    def create_task(coroutine, *, name):
+        assert name == "virustotal-scan"
+        jobs.append(coroutine)
 
     async with mock_client(handler) as client:
-        await handle_text(
-            user_id=7,
-            text="https://new.example/a",
-            allowed={7},
-            pipeline=pipeline,
-            store=store,
-            client=client,
-            send=send,
-            schedule=schedule,  # type: ignore[arg-type]
+        await _on_text(
+            SimpleNamespace(
+                effective_user=SimpleNamespace(id=7),
+                effective_message=SimpleNamespace(
+                    text=text,
+                    chat=SimpleNamespace(type="private"),
+                    reply_text=reply,
+                ),
+            ),
+            SimpleNamespace(
+                bot_data={
+                    "settings": settings,
+                    "store": store,
+                    "pipeline": pipeline,
+                    "client": client,
+                },
+                application=SimpleNamespace(create_task=create_task),
+            ),
         )
-        assert sent[0] == "checking..."
-        assert sent[1].startswith("GO")
-        assert "not scanned yet" in sent[1]
-        assert len(scheduled) == 1
-        scheduled[0].close()  # type: ignore[attr-defined]
+        for job in jobs:
+            await job
 
-        sent.clear()
-        scheduled.clear()
-        await handle_text(
-            user_id=7,
-            text="https://known.example/a",
-            allowed={7},
-            pipeline=pipeline,
-            store=store,
-            client=client,
-            send=send,
-            schedule=schedule,  # type: ignore[arg-type]
-        )
-    assert scheduled == []
-    assert sent[1].startswith("GO")
+    assert replies[0] == "checking..."
+    initial = store.get(1)
+    assert initial["url"] == display
+    if opt_in and not has_report:
+        assert requests == ["GET", "POST", "GET"]
+        assert "VirusTotal finished scanning." in replies[2]
+        assert "NO-GO" in replies[2]
+        follow_up = store.get(2)
+        assert follow_up["url"] == display
+        assert follow_up["subject_hash"] == initial["subject_hash"]
+    else:
+        assert requests == ["GET"]
+        assert len(replies) == 2
+        assert store.get(2) is None
     store.close()
+    for secret in ("private-path-9f3c", "private-ticket-7d2e", "private-mailbox-68c2"):
+        assert secret not in "\n".join(replies)
+        assert secret.encode() not in path.read_bytes()

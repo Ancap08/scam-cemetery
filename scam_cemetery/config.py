@@ -33,6 +33,7 @@ class Settings:
     database_path: str
     source_timeout_seconds: float
     judge_timeout_seconds: float
+    virustotal_submit_unknown_urls: bool = False
 
     def __repr__(self) -> str:
         # Never include tokens or API keys in logs.
@@ -69,6 +70,7 @@ class Settings:
             xai_base_url=XAI_BASE_URL,
             google_safe_browsing_key=_optional(values, "GOOGLE_SAFE_BROWSING_KEY"),
             virustotal_api_key=_optional(values, "VIRUSTOTAL_API_KEY"),
+            virustotal_submit_unknown_urls=_opt_in(values, "VIRUSTOTAL_SUBMIT_UNKNOWN_URLS"),
             urlhaus_auth_key=_optional(values, "URLHAUS_AUTH_KEY"),
             numverify_api_key=_optional(values, "NUMVERIFY_API_KEY"),
             default_phone_region=_phone_region(values),
@@ -93,6 +95,13 @@ def _required(env: Mapping[str, str], name: str) -> str:
 def _optional(env: Mapping[str, str], name: str) -> str | None:
     value = env.get(name, "").strip()
     return value or None
+
+
+def _opt_in(env: Mapping[str, str], name: str) -> bool:
+    value = (_optional(env, name) or "false").lower()
+    if value not in {"true", "false"}:
+        raise ConfigError(f"{name} must be true or false")
+    return value == "true"
 
 
 def _parse_user_ids(raw: str) -> frozenset[int]:

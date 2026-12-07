@@ -6,7 +6,7 @@ Scam Cemetery is a self-hosted Telegram bot for checking suspicious links, email
 
 ![Telegram reply showing a NO-GO verdict, a defanged URL, and the brand lookalike finding that triggered it.](docs/telegram-no-go-v1.1.png)
 
-In this check, the reputation services returned no flags. A PayPal lookalike triggered the **NO-GO** verdict. The reply displays a defanged URL (`hxxps` and `[.]`) and disables link previews.
+In this v1.1 screenshot, a PayPal lookalike triggered **NO-GO** even though the reputation services returned no flags. Current replies show the defanged hostname (`[.]`) and disable link previews.
 
 ## What it checks
 
@@ -16,7 +16,7 @@ In this check, the reputation services returned no flags. A PayPal lookalike tri
 | Email address | Address syntax, MX/SPF/DMARC records, domain age, disposable domains, brand lookalikes, and reputation checks on the domain |
 | Phone number | Offline validity, region, and line type using libphonenumber, with an optional Numverify lookup |
 
-Sources run in parallel with individual timeouts. The [rules](scam_cemetery/judges/rules.py) determine the verdict. Optional Grok-generated explanations are used only when the model agrees with the rules. If VirusTotal has no report for a URL, the bot can submit it for analysis and send a follow-up.
+Sources run in parallel with individual timeouts. The [rules](scam_cemetery/judges/rules.py) determine the verdict. Optional Grok-generated explanations are used only when the model agrees with the rules. With `VIRUSTOTAL_SUBMIT_UNKNOWN_URLS=true`, the bot can submit a URL for analysis when VirusTotal has no report and send a follow-up.
 
 - **NO-GO** when any source flags the item as malicious.
 - **CAUTION** when a source finds a suspicious signal or no source returns a clean result.
@@ -46,7 +46,8 @@ Run the full suite with `python -m pytest`. CI also runs `ruff check .` and `ruf
 | Variable | Service |
 | --- | --- |
 | `GOOGLE_SAFE_BROWSING_KEY` | Enable the Safe Browsing API in Google Cloud and create an API key |
-| `VIRUSTOTAL_API_KEY` | VirusTotal |
+| `VIRUSTOTAL_API_KEY` | VirusTotal report lookups |
+| `VIRUSTOTAL_SUBMIT_UNKNOWN_URLS` | Submit unknown URLs to VirusTotal for analysis. Defaults to `false` and requires the API key. |
 | `URLHAUS_AUTH_KEY` | [abuse.ch authentication portal](https://auth.abuse.ch/) |
 | `XAI_API_KEY` | xAI, for optional Grok-generated explanations |
 | `NUMVERIFY_API_KEY` | [Numverify](https://numverify.com/) for live carrier and line-type data |
@@ -71,8 +72,9 @@ python -m scam_cemetery
 
 ## Data handling
 
-- Configured reputation services receive submitted URLs or the domain of an email address. VirusTotal may receive a new submission for analysis. If enabled, xAI receives the URL or redacted subject and the check results. Numverify receives the phone number only when its key is configured.
-- The bot stores normalized URLs, including query strings, and logs them. Email and phone records in SQLite use a redacted display value and a SHA-256 hash of the normalized input. Keep password-reset links, signed URLs, and other links with private tokens out of the bot.
+- Configured reputation services receive the normalized URL, including its path and query string. Email reputation lookups use the domain. Keep password-reset links, signed URLs, and other links with private tokens out of those lookups.
+- For URLs, replies and logs show the hostname. New SQLite records keep the hostname and a SHA-256 fingerprint of the normalized URL. Email and phone records keep a redacted display value and a fingerprint. Older database records and logs may still contain full URLs.
+- If enabled, xAI receives the hostname or redacted subject and the check results. Numverify receives the phone number when its key is configured.
 - SQLite records expire after 90 days unless archived. In Telegram, `/archive` keeps the latest check and `/start` shows usage.
 
 ## License

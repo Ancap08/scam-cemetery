@@ -33,7 +33,8 @@ HELP_MESSAGE = (
     "\n"
     "Links use Google Safe Browsing, VirusTotal, and URLhaus, plus brand-lookalike\n"
     "and domain-age checks that catch scams too new for those lists.\n"
-    "Links in my replies are broken on purpose (hxxps, [.]) so they can't be tapped.\n"
+    "I show the hostname only, with [.] in place of dots. Configured reputation services "
+    "still receive the full URL.\n"
     "Email addresses also get DNS, domain age, disposable-domain, and lookalike checks.\n"
     "Phone numbers are checked offline. Numverify runs only if a key is set.\n"
     "\n"
@@ -64,6 +65,7 @@ async def handle_text(
     send: Send,
     schedule: Schedule | None = None,
     default_phone_region: str = "US",
+    virustotal_submit_unknown_urls: bool = False,
 ) -> None:
     if user_id not in allowed:
         return
@@ -82,7 +84,7 @@ async def handle_text(
         await send(f"checking {len(shown)} items...")
 
     blocks: list[str] = []
-    pending_scans: list[CheckResult] = []
+    pending_scans: list[tuple[str, CheckResult]] = []
     for subject in shown:
         try:
             if isinstance(pipeline, Checker):
@@ -90,11 +92,11 @@ async def handle_text(
             else:
                 result = await pipeline.check(subject.canonical, client)
             store.save(result, telegram_user_id=user_id)
-        except Exception:
-            # The user already saw "checking...". Always send a follow-up.
-            # Pipeline failures are caught lower down; this is a bug in our code.
-            # Log the type only. The message text can be an email or a phone number.
-            logger.exception("check failed for user=%s type=%s", user_id, subject.kind)
+        except Exception as exc:
+            # An exception or traceback can contain the submitted value.
+            logger.error(
+                "check failed for user=%s type=%s (%s)", user_id, subject.kind, type(exc).__name__
+            )
             blocks.append(f"I couldn't finish checking {defang(subject.display)}.")
             continue
         blocks.append(format_report(result))
@@ -105,28 +107,32 @@ async def handle_text(
             subject.kind,
             subject.display,
         )
-        if _needs_virus_total_scan(result):
-            pending_scans.append(result)
+        if (
+            schedule is not None
+            and virustotal_submit_unknown_urls
+            and _needs_virus_total_scan(result)
+        ):
+            # Only the submission task needs the private target. Email checks scan the domain.
+            target = f"https://{subject.domain}/" if subject.kind == "email" else subject.canonical
+            pending_scans.append((target, result))
     if extra:
         if all(item.kind == "url" for item in subjects):
             blocks.append(f"I only checked the first {MAX_ITEMS_PER_MESSAGE} links.")
         else:
             blocks.append(f"I only checked the first {MAX_ITEMS_PER_MESSAGE}.")
-    # Several long URLs can push one reply past Telegram's 4096-character cap.
+    # Several results can push one reply past Telegram's 4096-character cap.
     for chunk in split_for_telegram("\n\n".join(blocks)):
         await send(chunk)
-    if schedule is None:
+    if schedule is None or not pending_scans:
         return
     scanner = pipeline.virustotal()
     if scanner is None:
         return
-    for result in pending_scans:
-        # An email follow-up scans the domain, not the mailbox. ``result.url``
-        # stays the redacted address in the saved row.
+    for target, result in pending_scans:
         schedule(
             watch_virustotal(
                 source=scanner,
-                url=result.scan_url or result.url,
+                url=target,
                 client=client,
                 prior=result,
                 pipeline=pipeline,
@@ -242,6 +248,7 @@ async def _on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         send=send,
         schedule=schedule,
         default_phone_region=settings.default_phone_region,
+        virustotal_submit_unknown_urls=settings.virustotal_submit_unknown_urls,
     )
 
 

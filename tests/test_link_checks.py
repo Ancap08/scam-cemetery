@@ -184,7 +184,8 @@ def test_report_defangs_the_subject_and_sources():
     text = format_report(result)
     assert "https://" not in text
     assert "usps.com" not in text
-    assert "hxxps://usps[.]com-trackhelp[.]vip/pay" in text
+    assert text.splitlines()[1] == "usps[.]com-trackhelp[.]vip"
+    assert "/pay" not in text
 
 
 def test_go_says_no_known_threats_and_how_to_stay_safe():
