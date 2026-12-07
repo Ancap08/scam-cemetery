@@ -8,6 +8,19 @@ Scam Cemetery is a self-hosted Telegram bot for checking suspicious links, email
 
 In this v1.1 screenshot, a PayPal lookalike triggered **NO-GO** even though the reputation services returned no flags. Current replies show the defanged hostname (`[.]`) and disable link previews.
 
+## Try the offline demo
+
+From the repository root with Python 3.12:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+python -m scam_cemetery --demo
+```
+
+The demo prints **GO**, **CAUTION**, and **NO-GO** examples using simulated reputation results and the bot's rules and formatter. It runs offline and needs no Telegram configuration or API keys.
+
 ## What it checks
 
 | Input | Checks |
@@ -23,19 +36,6 @@ Sources run in parallel with individual timeouts. The [rules](scam_cemetery/judg
 - **GO** when at least one source returns a clean result and none report a malicious or suspicious signal, subject to the limits below.
 
 A queued VirusTotal scan or an unresolved destination on a known shortener caps the verdict at **CAUTION**. An otherwise clean result names the incomplete check in its headline. A completed VirusTotal scan can change the verdict. The bot leaves redirects unresolved. See the [design notes and known limits](DECISIONS.md) for details.
-
-## Try the tests without API keys
-
-The tests exercise the lookalike verdict and the VirusTotal follow-up with local fixtures and mocked requests. From the repository root with Python 3.12:
-
-```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e ".[dev]"
-python -m pytest -q tests/test_link_checks.py tests/test_scans.py
-```
-
-Run the full suite with `python -m pytest`. CI also runs `ruff check .` and `ruff format --check .`.
 
 ## Run the Telegram bot
 
@@ -61,7 +61,7 @@ docker compose logs -f bot
 
 The container uses Telegram long polling and exposes no inbound ports. It keeps SQLite data in the `bot-data` volume. `docker compose down` stops the bot and keeps the volume.
 
-To run without Docker, use the Python environment from the test instructions, then load the configuration and start the bot:
+To run without Docker, use the Python environment from the demo instructions, then load the configuration and start the bot:
 
 ```bash
 set -a
@@ -76,6 +76,10 @@ python -m scam_cemetery
 - For URLs, replies and logs show the hostname. New SQLite records keep the hostname and a SHA-256 fingerprint of the normalized URL. Email and phone records keep a redacted display value and a fingerprint. Older database records and logs may still contain full URLs.
 - If enabled, xAI receives the hostname or redacted subject and the check results. Numverify receives the phone number when its key is configured.
 - SQLite records expire after 90 days unless archived. In Telegram, `/archive` keeps the latest check and `/start` shows usage.
+
+## Development
+
+Install with `python -m pip install -e ".[dev]"` and run `python -m pytest`. Tests use fixtures and mocked service requests. CI also runs `ruff check .` and `ruff format --check .`.
 
 ## License
 
